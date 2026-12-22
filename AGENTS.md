@@ -2773,9 +2773,16 @@ Primary code paths:
   copies) from the player's tracked decklists and Deck Manager's current revisions, 4-ofs
   first (`derive_anchors`; singleton Brawl decks must still yield anchors).
   `CollectionNotFound` carries what the scan saw, and the error message shows it.
-  The scan needs known cards from recorded games: the Settings page disables the
-  export while `_tracker_info` reports `games == 0` (null keeps it enabled), and
-  `_run_export` refuses a fresh scan with `no_games` before any prompt.
+  `collection_reference.py` unions actual local `Cards.GrpId` values with historical
+  IDs and existing ownership hints, without depending on names or merging printings.
+  Catalogue membership never generates ownership anchors. Export is available before
+  the first recorded game; missing/unreadable catalogues and insufficient evidence
+  are diagnosed before process access. All anchorless returns require 500 IDs and
+  60% known IDs. Retain token rejection, quantity-distribution checks, duplicate and
+  upper bounds, rebalance handling and the existing frozen helper dispatch. macOS
+  receives the parent's ID reference file plus the same card DB path for token checks.
+  Offline coverage includes `tests/test_collection_id_reference.py`; no test may
+  attach to Arena. Recognition is heuristic and does not prove completeness.
   The Settings card picks the format with one radio group (Moxfield CSV, Archidekt,
   card list, JSON) and one Export collection button, disabled until a format is chosen.
 - `src/mtga_tracker/updater.py` (the `UpdateManager` and `get_manager()`), with

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Compatibility fixes
+
+- Use the local Arena printing-ID catalogue alongside history to validate
+  collections before the first recorded game, retaining token, quantity-distribution,
+  duplicate and upper-bound protections. Report unusable ID references before scanning.
+  Collection recognition remains heuristic and does not prove completeness.
+
 ### In-game overlay
 
 - Bar and Minimal now share a 52 px height and 22 px button text at 100% scale. Both grow to fit

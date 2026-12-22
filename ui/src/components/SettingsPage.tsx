@@ -297,14 +297,11 @@ function triggerDownload(fileName: string): void {
   link.remove();
 }
 
-function CollectionExport({ platform, games }: { platform: PlatformSettings; games: number | null }) {
+function CollectionExport({ platform }: { platform: PlatformSettings }) {
   const [job, setJob] = useState<CollectionExportJob | null>(null);
   const [running, setRunning] = useState(false);
   const [format, setFormat] = useState<CollectionExportFormat | null>(null);
   const pollRef = useRef<number | null>(null);
-  // The scan finds the collection by cards the tracker has seen you play, so
-  // it can't work before the first recorded game. Unknown (null) stays enabled.
-  const needsGame = games === 0;
   const deliveredRef = useRef<string | null>(null);
 
   useEffect(
@@ -397,7 +394,7 @@ function CollectionExport({ platform, games }: { platform: PlatformSettings; gam
         </li>
       </ul>
 
-      <fieldset className="collection-export-formats" disabled={running || needsGame}>
+      <fieldset className="collection-export-formats" disabled={running}>
         <legend className="collection-export-legend">File format</legend>
         <div className="collection-export-choices">
           {EXPORT_FORMATS.map((choice) => (
@@ -422,22 +419,15 @@ function CollectionExport({ platform, games }: { platform: PlatformSettings; gam
         <button
           className="deck-export-button collection-export-run"
           type="button"
-          disabled={running || needsGame || format === null}
+          disabled={running || format === null}
           onClick={() => format && runExport(format)}
         >
           Export collection
         </button>
-        {format === null && !needsGame ? (
+        {format === null ? (
           <span className="collection-export-hint">Choose a format to export.</span>
         ) : null}
       </div>
-
-      {needsGame ? (
-        <p className="collection-export-status collection-export-warning" role="note">
-          Play a game with the tracker running first. The export finds your collection by the cards
-          it has seen you play.
-        </p>
-      ) : null}
 
       {job && job.state === 'running' ? (
         <p className="collection-export-status" role="status" aria-busy="true">
@@ -856,7 +846,7 @@ export function SettingsPage({
             title="Export MTGA Collection"
             description="Read your card collection from the running game for Moxfield, Archidekt and similar sites."
           >
-            <CollectionExport platform={platform} games={trackerInfo?.games ?? null} />
+            <CollectionExport platform={platform} />
           </Section>
         ) : null}
       </SettingsGroup>

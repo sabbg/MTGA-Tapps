@@ -778,18 +778,18 @@ describe('Settings page layout', () => {
 });
 
 describe('Settings → Export MTGA Collection', () => {
-  it('stays disabled until the tracker has recorded a game', async () => {
+  it('allows choosing and starting an export before the first recorded game', async () => {
     stubSettings({ games: 0 });
+    const user = userEvent.setup();
     render(<SettingsPage />);
-    const exportCard = sectionOf(await screen.findByRole('heading', { name: 'Export MTGA Collection' }));
-
-    expect(await within(exportCard).findByText(/Play a game with the tracker running first/)).toBeInTheDocument();
-    const formats = within(exportCard).getAllByRole('radio');
-    expect(formats).toHaveLength(4);
-    for (const radio of formats) {
-      expect(radio).toBeDisabled();
-    }
-    expect(within(exportCard).getByRole('button', { name: 'Export collection' })).toBeDisabled();
+    const card = sectionOf(await screen.findByRole('heading', { name: 'Export MTGA Collection' }));
+    expect(within(card).queryByText(/Play a game with the tracker running first/)).not.toBeInTheDocument();
+    const formats = within(card).getAllByRole('radio');
+    for (const radio of formats) expect(radio).toBeEnabled();
+    const button = within(card).getByRole('button', { name: 'Export collection' });
+    expect(button).toBeDisabled();
+    await user.click(formats[0]);
+    expect(button).toBeEnabled();
   });
 
   it('offers each format as a choice and one Export button that turns on once one is picked', async () => {

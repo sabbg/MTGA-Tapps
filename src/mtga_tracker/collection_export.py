@@ -34,6 +34,8 @@ import sys
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
+# Shared by direct scans and the elevated helper; no process access on import.
+from .collection_reference import IDReferenceError, collection_id_reference, validate_id_reference
 
 # --- Scan tuning (ported from mtg.py v3.4) ---------------------------------
 
@@ -602,6 +604,7 @@ def scan_collection(
     memory=None,
     progress: ProgressFn = _noop,
     token_ids: Optional[Set[int]] = None,
+    known_ids: Optional[Set[int]] = None,
 ) -> Dict[int, int]:
     """Attach to MTGA and return the collection as ``{arena_id: quantity}``.
 
@@ -617,11 +620,12 @@ def scan_collection(
     Raises ProcessNotFound when MTGA is not running, PermissionError when its
     memory can't be read, and CollectionNotFound when no valid block is found.
     """
+    known = collection_id_reference(conn) if known_ids is None else set(known_ids)
+    anchors = derive_anchors(conn)
+    validate_id_reference(known, anchors)
+    strict = not anchors
     progress("Attaching to MTG Arena…")
     mem = memory if memory is not None else open_process_memory()
-
-    known = known_arena_ids(conn)
-    anchors = derive_anchors(conn)
     # Match on the 4-byte arena_id alone — the collection stores it followed
     # by the owned quantity, so verifying a plausible qty in the next 4 bytes
     # finds the card at whatever amount it's owned (not just as a 4-of).
@@ -675,11 +679,11 @@ def scan_collection(
                 blocks.extend(extracted)
                 found_new = True
         if found_new:
-            result = score_and_validate(blocks, anchors, known, token_ids=token_ids)
+            result = score_and_validate(blocks, anchors, known, strict=strict, token_ids=token_ids)
             if result is not None and len(result) >= EARLY_ACCEPT_MIN_SIZE:
                 progress(f"Mapping {len(result)} cards…")
                 return result
-    result = score_and_validate(blocks, anchors, known, token_ids=token_ids)
+    result = score_and_validate(blocks, anchors, known, strict=strict, token_ids=token_ids)
     if result is not None:
         progress(f"Mapping {len(result)} cards…")
         return result
@@ -1159,6 +1163,7 @@ def run_scan_cli(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(prog="mtga_tracker.collection_export")
     parser.add_argument("--scan-json", nargs=2, metavar=("DB", "OUT"), required=True)
     parser.add_argument("--card-db", default=None, metavar="ARENA_CARD_DB")
+    parser.add_argument("--id-reference", help="Parent-resolved ID reference JSON file")
     args = parser.parse_args(list(argv) if argv is not None else None)
     db_path, out_path = args.scan_json
     token_ids = token_arena_ids(args.card_db)
@@ -1180,7 +1185,21 @@ def run_scan_cli(argv: Optional[Sequence[str]] = None) -> int:
         print("ERROR db_unreadable", file=sys.stderr)
         return 3
     try:
-        collection = scan_collection(conn, progress=progress, token_ids=token_ids)
+        reference = None
+        if args.id_reference:
+            with open(args.id_reference, encoding="utf-8") as handle:
+                values = json.load(handle)
+            if not isinstance(values, list) or not all(
+                type(value) is int and MIN_ARENA_ID <= value < MAX_ARENA_ID for value in values
+            ):
+                raise ValueError("Invalid collection ID reference")
+            reference = set(values)
+        collection = scan_collection(
+            conn, progress=progress, token_ids=token_ids, known_ids=reference
+        )
+    except IDReferenceError as exc:
+        print(f"ERROR {exc.code}", file=sys.stderr)
+        return 9
     except ProcessNotFound:
         print("ERROR arena_not_running", file=sys.stderr)
         return 4

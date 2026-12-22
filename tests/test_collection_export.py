@@ -15,6 +15,13 @@ import pytest
 from mtga_tracker import collection_export as ce
 
 
+@pytest.fixture(autouse=True)
+def no_installed_catalogue(monkeypatch):
+    from mtga_tracker.card_database import CardDatabase
+
+    monkeypatch.setattr(CardDatabase, "collection_arena_ids", lambda self: set())
+
+
 def _pack_pairs(pairs):
     return b"".join(struct.pack("<II", k, v) for k, v in pairs)
 
@@ -183,6 +190,7 @@ def test_scan_collection_end_to_end_with_fake_memory(tmp_path):
 
 def test_scan_collection_raises_when_no_block(tmp_path):
     conn = _tracker_db(tmp_path)
+    conn.executemany("INSERT INTO cards VALUES (?, ?)", [(i, "known") for i in range(2000, 2300)])
     mem = FakeMemory([(999999, 1)])  # nothing resembling a collection
     with pytest.raises(ce.CollectionNotFound):
         ce.scan_collection(conn, memory=mem)
@@ -699,25 +707,24 @@ def test_resolve_scryfall_ids_one_failed_batch_does_not_strand_the_rest(tmp_path
     assert len(ids) >= 25
 
 
-def test_export_refuses_to_scan_before_any_game_is_recorded(tmp_path, monkeypatch):
-    """With no recorded games the scan has no known cards to find the
-    collection by, so it fails after the password prompt. Refuse up front."""
+def test_export_can_scan_without_recorded_games(tmp_path, monkeypatch):
     from mtga_tracker import collection_api
 
     db = tmp_path / "tracker.sqlite3"
     with sqlite3.connect(db) as conn:
-        conn.execute("CREATE TABLE games (id TEXT, started_at TEXT)")
+        conn.execute("CREATE TABLE games (id TEXT)")
     monkeypatch.setattr(collection_api, "_cached_collection", lambda: None)
-
-    def no_scan(*_args, **_kwargs):
-        raise AssertionError("the scan must not start without a recorded game")
-
-    monkeypatch.setattr(collection_api, "_scan", no_scan)
-    with pytest.raises(collection_api._ExportError) as raised:
-        collection_api._run_export("job", db, "json", refresh=True, progress=lambda _m: None)
-    assert raised.value.code == "no_games"
+    seen = []
+    monkeypatch.setattr(collection_api, "_scan", lambda db, progress: seen.append(db) or {2000: 4})
+    monkeypatch.setattr(collection_api, "_arena_card_db_path", lambda: None)
+    monkeypatch.setattr(
+        collection_api, "_load_metadata", lambda db: ({2000: ("Card", "SET", "1")}, {}, True)
+    )
+    monkeypatch.setattr(collection_api, "_exports_dir", lambda: tmp_path)
+    collection_api._run_export("job", db, "csv", refresh=True, progress=lambda message: None)
+    assert seen == [db]
     assert collection_api.recorded_game_count(db) == 0
-    assert collection_api.recorded_game_count(tmp_path / "missing.sqlite3") is None
+    assert list(tmp_path.glob("mtga_collection_*.csv"))
 
 
 def test_derive_anchors_finds_singleton_brawl_cards(tmp_path):
@@ -763,6 +770,7 @@ def test_derive_anchors_prefers_playsets_and_adds_the_deck_library(tmp_path):
 
 def test_collection_not_found_reports_what_the_scan_saw(tmp_path):
     conn = _tracker_db(tmp_path)
+    conn.executemany("INSERT INTO cards VALUES (?, ?)", [(i, "known") for i in range(2000, 2300)])
     mem = FakeMemory([(999999, 1)])
     with pytest.raises(ce.CollectionNotFound) as caught:
         ce.scan_collection(conn, memory=mem)

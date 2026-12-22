@@ -668,12 +668,21 @@ links in detail.
 
 ## Export your collection
 
+Collection recognition uses the
+local Arena `Cards.GrpId` catalogue plus historical IDs, independently of names
+and printing aggregation. No recorded game is required. Ownership anchors still
+come only from the existing deck evidence; without anchors every candidate must
+have at least 500 IDs and 60% known IDs. The 0.8.0 token, count-distribution,
+duplicate and upper-bound checks remain in place. Missing/unreadable catalogues
+and insufficient references stop before process access. Recognition remains
+heuristic and does not prove completeness.
+
 Arena's log does not provide the full collection, so the Settings page can
 read it straight out of the running game's memory and export it as `.json`, `.csv`,
 `.txt`, or an Archidekt-format `.csv` — ready to import into
 [Moxfield](https://moxfield.com), [Archidekt](https://archidekt.com), and
-similar sites. The scan finds your collection by the cards the tracker has seen
-you play, so it unlocks after your first recorded game. Open Arena's Decks tab
+similar sites. The local Arena card catalogue supplies the ID reference even
+before your first recorded game. Open Arena's Decks tab
 once so the collection is loaded, pick a format, and the file downloads when the scan finishes (a copy also lands in
 the tracker's data folder). On macOS an administrator prompt appears, since
 reading another app's memory needs elevated access; the game itself is never

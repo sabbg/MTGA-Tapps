@@ -132,10 +132,6 @@ def _run_export(
 
     collection = None if refresh else _cached_collection()
     if collection is None:
-        if recorded_game_count(db_path) == 0:
-            # The scan finds the collection by matching cards the tracker has
-            # already seen; with no games it has nothing to match against.
-            raise _ExportError("no_games", _ERROR_TEXT["no_games"])
         collection = _scan(db_path, progress)
         _store_collection(collection)
     else:
@@ -215,16 +211,19 @@ def _scan(db_path: Optional[Path], progress) -> Dict[int, int]:
     """Run the scan — directly on Windows, via an elevated helper on macOS."""
     from . import collection_export as ce
 
-    if sys.platform == "darwin":
-        return _scan_macos_elevated(db_path, progress)
-
     import sqlite3
 
     progress("Attaching to MTG Arena…")
-    token_ids = ce.token_arena_ids(_arena_card_db_path())
+    card_db = _arena_card_db_path()
     conn = _readonly_conn(db_path)
     try:
-        return ce.scan_collection(conn, progress=progress, token_ids=token_ids)
+        known = ce.collection_id_reference(conn, card_db_path=card_db)
+        if sys.platform == "darwin":
+            return _scan_macos_elevated(db_path, progress, known_ids=known, card_db=card_db)
+        token_ids = ce.token_arena_ids(card_db)
+        return ce.scan_collection(conn, progress=progress, token_ids=token_ids, known_ids=known)
+    except ce.IDReferenceError as exc:
+        raise _ExportError(exc.code, _ERROR_TEXT[exc.code])
     except ce.ProcessNotFound:
         raise _ExportError("arena_not_running", _ERROR_TEXT["arena_not_running"])
     except PermissionError:
@@ -237,7 +236,18 @@ def _scan(db_path: Optional[Path], progress) -> Dict[int, int]:
         conn.close()
 
 
-def _scan_macos_elevated(db_path: Optional[Path], progress) -> Dict[int, int]:
+def _scan_macos_elevated(
+    db_path: Optional[Path], progress, *, known_ids, card_db=None
+) -> Dict[int, int]:
+    with tempfile.TemporaryDirectory(prefix="mtga-collection-reference-") as directory:
+        reference = Path(directory) / "ids.json"
+        reference.write_text(json.dumps(sorted(known_ids)), encoding="utf-8")
+        return _run_macos_helper(db_path, progress, reference, card_db=card_db)
+
+
+def _run_macos_helper(
+    db_path: Optional[Path], progress, reference: Path, *, card_db=None
+) -> Dict[int, int]:
     """Run the scanner as an admin helper via osascript, read its JSON output.
 
     macOS blocks reading another process's memory without elevation, so the
@@ -248,8 +258,12 @@ def _scan_macos_elevated(db_path: Optional[Path], progress) -> Dict[int, int]:
     resolved_db = str(_resolve_db_path(db_path))
     out_fd, out_name = tempfile.mkstemp(prefix="mtga-collection-", suffix=".json")
     os.close(out_fd)
-    card_db = _arena_card_db_path()
-    command = _scan_helper_command(resolved_db, out_name, card_db=str(card_db) if card_db else None)
+    command = _scan_helper_command(
+        resolved_db,
+        out_name,
+        card_db=str(card_db) if card_db else None,
+        id_reference=str(reference),
+    )
     inner = " ".join(_sh_quote(part) for part in command)
     env_prefix = ""
     src_root = _module_src_root()
@@ -358,7 +372,9 @@ def _no_collection_text(exc) -> str:
 
 
 _ERROR_TEXT = {
-    "no_games": "Play a game with the tracker running first — the export finds your collection by the cards it has seen you play.",
+    "card_catalogue_missing": "Arena's local card catalogue was not found and tracker history has too few IDs to validate a collection. No memory scan was started.",
+    "card_catalogue_unreadable": "Arena's local card catalogue could not be read and tracker history has too few IDs to validate a collection. No memory scan was started.",
+    "id_reference_insufficient": "Too few reference card IDs are available to validate a collection. No memory scan was started.",
     "arena_not_running": "MTG Arena isn't running — launch it and open the Decks tab, then try again.",
     "permission_denied": "The administrator prompt was cancelled — the scan can't run without it.",
     "no_collection": "Couldn't find your collection in Arena's memory — open the Decks tab in Arena so it loads, then try again.",
@@ -474,7 +490,11 @@ def _readonly_conn(db_path: Optional[Path]):
 
 
 def _scan_helper_command(
-    db_path: str, out_path: str, *, card_db: Optional[str] = None
+    db_path: str,
+    out_path: str,
+    *,
+    card_db: Optional[str] = None,
+    id_reference: Optional[str] = None,
 ) -> List[str]:
     """argv for the elevated scan helper. A frozen build's sys.executable is
     the tracker binary itself, which has no ``-m``; it takes the scan flag.
@@ -485,6 +505,8 @@ def _scan_helper_command(
     scan_args = ["--scan-json", db_path, out_path]
     if card_db:
         scan_args += ["--card-db", card_db]
+    if id_reference:
+        scan_args += ["--id-reference", id_reference]
     if getattr(sys, "frozen", False):
         return [sys.executable, COLLECTION_SCAN_FLAG, *scan_args]
     return [sys.executable or "python3", "-m", "mtga_tracker.collection_export", *scan_args]

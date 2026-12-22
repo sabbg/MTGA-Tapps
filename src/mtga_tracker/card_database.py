@@ -11,7 +11,7 @@ import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional, Dict, Any, Iterable, List, Tuple
+from typing import Optional, Dict, Any, Iterable, List, Tuple, Set
 import urllib.request
 import urllib.error
 from .paths import DATA_DIR, get_mtga_raw_card_db_folders
@@ -1220,6 +1220,25 @@ class CardDatabase:
                 land="5" in {code.strip() for code in str(types or "").split(",")},
             )
         return result
+
+    def collection_arena_ids(self) -> Set[int]:
+        """Read actual printing IDs, without requiring names or localization.
+
+        Unlike display lookups, missing/unreadable catalogues must be visible
+        to callers. Do not filter primary cards or collapse alternate printings.
+        """
+        db_path = self._resolve_mtga_db_path()
+        if db_path is None:
+            raise FileNotFoundError("Arena card catalogue was not found")
+        conn = self._connect_mtga_db(db_path)
+        try:
+            return {
+                int(row[0])
+                for row in conn.execute("SELECT DISTINCT GrpId FROM Cards")
+                if isinstance(row[0], int) and not isinstance(row[0], bool)
+            }
+        finally:
+            conn.close()
 
     def export_index_by_arena_id(self) -> Dict[int, Tuple[str, str, str]]:
         """Build ``arena_id -> (name, set_code, collector_number)`` from
