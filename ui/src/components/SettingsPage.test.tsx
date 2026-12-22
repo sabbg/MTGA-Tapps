@@ -838,3 +838,26 @@ describe('Settings → Export MTGA Collection', () => {
     expect(within(exportCard).getByRole('radio', { name: /JSON \(\.json\)/ })).toBeEnabled();
   });
 });
+
+
+describe('Settings overlay status failure', () => {
+  it('shows the diagnostic and hides overlay controls', async () => {
+    const { fetchMock } = stubSettings({ games: 0 });
+    const original = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (...args) => {
+      const response = await original(...args);
+      if (String(args[0]) === '/api/settings') {
+        const payload = await response.json();
+        payload.overlay = { enabled: null, available: null, running: null, binary: null, log: null, error: 'overlay probe failed' };
+        return json(payload);
+      }
+      return response;
+    });
+    render(<SettingsPage />);
+    const card = sectionOf(await screen.findByRole('heading', { name: 'In-game overlay' }));
+    expect(await within(card).findByText('overlay probe failed')).toBeInTheDocument();
+    expect(within(card).getByText('Status unavailable')).toBeInTheDocument();
+    expect(within(card).queryByRole('switch')).not.toBeInTheDocument();
+    expect(within(card).queryByRole('button', { name: 'Start now' })).not.toBeInTheDocument();
+  });
+});

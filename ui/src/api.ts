@@ -2701,18 +2701,18 @@ export type OverlayMinimized = 'rail' | 'bar' | 'minimal';
 
 export interface OverlaySettings {
   /** Saved preference: start the overlay with the tracker. */
-  enabled: boolean;
+  enabled: boolean | null;
   /** Saved preference: the panels it draws. Absent from a tracker older than the choice (both). */
   panels?: OverlayPanels;
   /** Saved preference: how it looks minimized. Absent from a tracker older than the choice (rail). */
   minimized?: OverlayMinimized;
   /** The overlay executable shipped with this build. */
-  available: boolean;
+  available: boolean | null;
   /** The overlay process is up right now. */
-  running: boolean;
+  running: boolean | null;
   binary: string | null;
   /** The overlay's diagnostic log in the tracker's data folder. */
-  log: string;
+  log: string | null;
   error: string | null;
 }
 

@@ -648,3 +648,25 @@ def test_enabled_rereads_settings_only_when_the_file_changes(tmp_path, monkeypat
     overlay_launcher.save_overlay_enabled(True, settings)
     assert manager.enabled is True
     assert len(reads) == 2
+
+
+def test_settings_remain_available_when_overlay_status_fails(tmp_path, monkeypatch):
+    manager = OverlayManager(
+        binary=_fake_binary(tmp_path),
+        settings_path=tmp_path / "settings.json",
+        popen=FakeProcess,
+        log_dir=tmp_path,
+    )
+
+    def broken_refresh():
+        raise RuntimeError("overlay probe failed")
+
+    monkeypatch.setattr(manager, "refresh", broken_refresh)
+    monkeypatch.setattr(overlay_launcher, "_manager", manager)
+
+    code, body = settings_api.handle_get("/api/settings", None)
+
+    assert code == 200
+    assert {"tracker", "deck_ai", "deck_finder", "platform", "startup"} <= body.keys()
+    assert body["platform"]["collection_export"] is True
+    assert "overlay probe failed" in body["overlay"]["error"]

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Compatibility fixes
+
+- Keep settings available when the overlay status probe fails, and show an
+  explicit unavailable state without overlay controls.
+
 ### In-game overlay
 
 - Bar and Minimal now share a 52 px height and 22 px button text at 100% scale. Both grow to fit

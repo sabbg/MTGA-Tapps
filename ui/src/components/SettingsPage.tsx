@@ -744,8 +744,10 @@ export function SettingsPage({
           id="settings-overlay"
           title="In-game overlay"
           badge={
-            !overlay ? undefined : overlay.available ? (
-              <FeatureSwitch busy={overlayBusy} checked={overlay.enabled} label="In-game overlay" onChange={(next) => void changeOverlay(next)} />
+            !overlay ? undefined : overlay.running === null ? (
+              <StatusBadge tone="warn">Status unavailable</StatusBadge>
+            ) : overlay.available ? (
+              <FeatureSwitch busy={overlayBusy} checked={overlay.enabled === true} label="In-game overlay" onChange={(next) => void changeOverlay(next)} />
             ) : (
               <StatusBadge tone="off">Not in this build</StatusBadge>
             )
@@ -1341,7 +1343,9 @@ function OverlayDetails({
   const panels = overlay.panels ?? 'both';
   // One sentence of state under the title's switch. "Off" is the whole story
   // for people who never want the overlay: no process runs and none will start.
-  const state = !overlay.available
+  const state = overlay.running === null
+    ? { tone: 'off', text: 'Overlay status unavailable. Other settings remain available.' }
+    : !overlay.available
     ? { tone: 'off', text: 'Release builds ship the overlay. From a checkout, run scripts/build_overlay.sh first.' }
     : overlay.running
       ? { tone: 'on', text: 'Overlay is running. It appears automatically when you open Arena.' }
@@ -1350,18 +1354,18 @@ function OverlayDetails({
         : { tone: 'off', text: 'Nothing runs. Turn it on to launch it now and with the tracker from then on.' };
 
   return (
-    <div className={overlay.available ? 'feature-body overlay-body-split' : 'feature-body'}>
+    <div className={overlay.running !== null && overlay.available ? 'feature-body overlay-body-split' : 'feature-body'}>
       <p className={`feature-status feature-status-${state.tone}`} role="status">
         <span aria-hidden="true" className="feature-dot" />
         <span>{state.text}</span>
-        {overlay.available && overlay.running && <OverlayPreview busy={busy} />}
-        {overlay.available && overlay.enabled && !overlay.running ? (
+        {overlay.running !== null && overlay.available && overlay.running && <OverlayPreview busy={busy} />}
+        {overlay.running !== null && overlay.available && overlay.enabled && !overlay.running ? (
           <button className="deck-export-button" disabled={busy} type="button" onClick={onStart}>
             Start now
           </button>
         ) : null}
       </p>
-      {overlay.available ? (
+      {overlay.running !== null && overlay.available ? (
         <fieldset className="collection-export-formats overlay-panels" disabled={busy}>
           <legend className="collection-export-legend">Which panels do you want?</legend>
           <p className="overlay-choice-help">Pick the panels you can open during a game. Change them anytime.</p>
@@ -1379,8 +1383,8 @@ function OverlayDetails({
           </div>
         </fieldset>
       ) : null}
-      {overlay.available ? <OverlayMinimizedChooser value={overlay.minimized ?? 'rail'} disabled={busy} onChange={onMinimized} /> : null}
-      {overlay.available ? (
+      {overlay.running !== null && overlay.available ? <OverlayMinimizedChooser value={overlay.minimized ?? 'rail'} disabled={busy} onChange={onMinimized} /> : null}
+      {overlay.running !== null && overlay.available ? (
         <div className="feature-keys">
           {panels !== 'opponent' ? (
             <span className="overlay-key">
@@ -1400,9 +1404,9 @@ function OverlayDetails({
           </span>
         </div>
       ) : null}
-      {error ? (
+      {error || overlay.error ? (
         <p className="collection-export-status collection-export-fail" role="alert">
-          {error}
+          {error || overlay.error}
         </p>
       ) : null}
     </div>

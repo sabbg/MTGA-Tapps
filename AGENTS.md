@@ -4021,3 +4021,8 @@ High-risk areas needing tests:
   `v*` tag is the version, and only the user cuts one.
 - Never commit generated or local-only files: `ui/dist/`, `data/*.sqlite3*`, `config.py`,
   `settings.json`, and `.claude/` are all gitignored on purpose.
+
+## Overlay availability
+
+Overlay status failures must leave GET /api/settings available: unknown status
+values and paths are null, and the UI displays the error and hides overlay controls.

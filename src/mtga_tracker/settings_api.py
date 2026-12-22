@@ -372,9 +372,22 @@ def _platform_info() -> Dict[str, Any]:
 
 def _overlay_status() -> Dict[str, Any]:
     """Whether the in-game overlay is shipped, enabled, and running."""
-    from .overlay_launcher import get_manager
+    try:
+        from .overlay_launcher import get_manager
 
-    return get_manager().refresh()
+        return get_manager().refresh()
+    except Exception as exc:
+        import logging
+
+        logging.getLogger(__name__).exception("Could not read overlay status")
+        return {
+            "enabled": None,
+            "available": None,
+            "running": None,
+            "binary": None,
+            "log": None,
+            "error": f"Could not read overlay status: {type(exc).__name__}: {exc}",
+        }
 
 
 def _startup_payload() -> Dict[str, Any]:
