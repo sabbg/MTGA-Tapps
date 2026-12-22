@@ -4021,3 +4021,8 @@ High-risk areas needing tests:
   `v*` tag is the version, and only the user cuts one.
 - Never commit generated or local-only files: `ui/dist/`, `data/*.sqlite3*`, `config.py`,
   `settings.json`, and `.claude/` are all gitignored on purpose.
+
+## Headless overlay startup
+
+Headless startup configures the overlay with the actual bound dashboard URL before
+tracking or updater handoff; it does not automatically launch the overlay.

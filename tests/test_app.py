@@ -525,3 +525,35 @@ def test_relaunch_restores_the_original_command_line(tmp_path, monkeypatch, flag
         assert args.after_update and args.updated_from == "0.6.5.3"
     else:
         assert args.update_failed == "unknown"
+
+
+def test_headless_configures_overlay_with_actual_dashboard_url(monkeypatch):
+    from types import SimpleNamespace
+    from mtga_tracker import overlay_launcher, updater
+
+    configured = []
+    url = "http://127.0.0.1:8877"
+
+    def track(*, background):
+        assert not background
+        assert configured == [url]
+
+    launcher = SimpleNamespace(
+        start_dashboard=lambda: url,
+        start_tracker=track,
+        tracker_error=None,
+        start_updater=lambda *a, **kw: None,
+        shutdown=lambda: None,
+    )
+    monkeypatch.setattr(app, "UnifiedLauncher", lambda **kw: launcher)
+    monkeypatch.setattr(
+        overlay_launcher, "get_manager", lambda: SimpleNamespace(configure=configured.append)
+    )
+    monkeypatch.setattr(
+        updater, "_manager", SimpleNamespace(wait_for_handoff=lambda: "none", stop=lambda: None)
+    )
+    args = SimpleNamespace(
+        host="127.0.0.1", port=8876, db=Path("unused.sqlite3"), log_path=None, no_browser=True
+    )
+    assert app._run_without_gui(args) == 0
+    assert configured == [url]

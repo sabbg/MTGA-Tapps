@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Compatibility fixes
+
+- Configure the overlay with the actual dashboard URL in headless mode.
+
 ### In-game overlay
 
 - Bar and Minimal now share a 52 px height and 22 px button text at 100% scale. Both grow to fit
