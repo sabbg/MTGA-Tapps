@@ -668,13 +668,15 @@ links in detail.
 
 ## Export your collection
 
-Collection recognition uses the
-local Arena `Cards.GrpId` catalogue plus historical IDs, independently of names
-and printing aggregation. No recorded game is required. Ownership anchors still
-come only from the existing deck evidence; without anchors every candidate must
-have at least 500 IDs and 60% known IDs. The 0.8.0 token, count-distribution,
-duplicate and upper-bound checks remain in place. Missing/unreadable catalogues
-and insufficient references stop before process access. Recognition remains
+Tapps first checks candidates against tracker history and your deck evidence.
+If those checks find no collection, Tapps checks the local Arena printing IDs
+(`Cards.GrpId`) separately. This also works before your first recorded game.
+The catalogue fallback requires at least 500 distinct IDs and 60% catalogue
+coverage. If multiple distinct collections qualify, Tapps reports uncertainty
+and stops the export. Table size alone cannot settle that choice.
+
+Token, quantity, duplicate and size checks still apply. If neither source
+provides enough evidence, validation stops before process access. Recognition remains
 heuristic and does not prove completeness.
 
 Arena's log does not provide the full collection, so the Settings page can

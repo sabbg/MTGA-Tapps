@@ -2773,14 +2773,15 @@ Primary code paths:
   copies) from the player's tracked decklists and Deck Manager's current revisions, 4-ofs
   first (`derive_anchors`; singleton Brawl decks must still yield anchors).
   `CollectionNotFound` carries what the scan saw, and the error message shows it.
-  `collection_reference.py` unions actual local `Cards.GrpId` values with historical
-  IDs and existing ownership hints, without depending on names or merging printings.
-  Catalogue membership never generates ownership anchors. Export is available before
-  the first recorded game; missing/unreadable catalogues and insufficient evidence
-  are diagnosed before process access. All anchorless returns require 500 IDs and
-  60% known IDs. Retain token rejection, quantity-distribution checks, duplicate and
-  upper bounds, rebalance handling and the existing frozen helper dispatch. macOS
-  receives the parent's ID reference file plus the same card DB path for token checks.
+  Keep the historical ID set separate from the local `Cards.GrpId` catalogue
+  (#71). The original history-based selection has priority in both passes.
+  Catalogue membership never supplies anchors or early acceptance. Only after
+  history fails, validate against the catalogue alone with the strict minimum
+  of 500 IDs and 60% coverage. Report `collection_ambiguous` before caching or
+  exporting distinct plausible results. A partial view of the same physical
+  table is not a second result. Retain token, quantity, duplicate and size
+  checks. The parent passes catalogue IDs to the macOS helper, which derives
+  history from the tracker DB and uses the same card DB for token checks.
   Offline coverage includes `tests/test_collection_id_reference.py`; no test may
   attach to Arena. Recognition is heuristic and does not prove completeness.
   The Settings card picks the format with one radio group (Moxfield CSV, Archidekt,

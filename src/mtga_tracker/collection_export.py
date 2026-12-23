@@ -323,6 +323,11 @@ def extract_blocks(data: bytes) -> List[Tuple[Dict[int, int], int]]:
 
     Returns ``(block, duplicate_count)`` tuples. Pure: bytes in, dicts out.
     """
+    return [(block, dupes) for block, dupes, _ in _blocks_with_positions(data)]
+
+
+def _blocks_with_positions(data: bytes) -> List[Tuple[Dict[int, int], int, range]]:
+    """Keep the source span and stride to distinguish overlapping views of one table."""
     n_ints = len(data) // 4
     if n_ints < 2:
         return []
@@ -331,7 +336,7 @@ def extract_blocks(data: bytes) -> List[Tuple[Dict[int, int], int]]:
     except struct.error:
         return []
 
-    blocks: List[Tuple[Dict[int, int], int]] = []
+    blocks: List[Tuple[Dict[int, int], int, range]] = []
     for stride in STRIDES_WORDS:
         for offset in range(stride):
             current: Dict[int, int] = {}
@@ -341,6 +346,9 @@ def extract_blocks(data: bytes) -> List[Tuple[Dict[int, int], int]]:
             while i + 1 < n_ints:
                 k, v = ints[i], ints[i + 1]
                 if MIN_ARENA_ID <= k < MAX_ARENA_ID and MIN_QTY <= v <= MAX_QTY:
+                    if not current:
+                        first = i
+                    last = i
                     if k in current:
                         duplicates += 1
                     else:
@@ -350,13 +358,13 @@ def extract_blocks(data: bytes) -> List[Tuple[Dict[int, int], int]]:
                     misses += 1
                     if misses > MAX_GAP:
                         if len(current) >= MIN_BLOCK_SIZE:
-                            blocks.append((current, duplicates))
+                            blocks.append((current, duplicates, range(first, last + 1, stride)))
                         current = {}
                         duplicates = 0
                         misses = 0
                 i += stride
             if len(current) >= MIN_BLOCK_SIZE:
-                blocks.append((current, duplicates))
+                blocks.append((current, duplicates, range(first, last + 1, stride)))
     return blocks
 
 
@@ -419,6 +427,32 @@ def score_and_validate(
         if _validate_block(block, dupes, known_ids, anchor_ids, strict=strict, token_ids=token_ids):
             return block
     return None
+
+
+def _catalogue_fallback(regions, catalogue, token_ids):
+    """Accept only one distinct mapping after both history passes have failed."""
+    candidate = None
+    for region in regions:
+        # A stride-four walk can read every other entry of a stride-two table.
+        # Ignore a subset only when its *positions* also belong to a valid
+        # larger view in this region. A separate table can share the same IDs.
+        views = []
+        for block, dupes, positions in sorted(region, key=lambda item: item[2].step):
+            if not _validate_block(block, dupes, catalogue, strict=True, token_ids=token_ids):
+                continue
+            if any(
+                positions.step % span.step == 0
+                and positions.start in span
+                and positions[-1] in span
+                and block.items() <= other.items()
+                for other, span in views
+            ):
+                continue
+            if candidate is not None and block != candidate:
+                raise IDReferenceError("collection_ambiguous")
+            candidate = block
+            views.append((block, positions))
+    return candidate
 
 
 def _holds_card_counts(block: Dict[int, int]) -> bool:
@@ -578,7 +612,9 @@ def known_arena_ids(conn) -> Set[int]:
                 f"SELECT DISTINCT {column} FROM {table} WHERE {column} IS NOT NULL"
             ):
                 try:
-                    ids.add(int(value))
+                    arena_id = int(value)
+                    if MIN_ARENA_ID <= arena_id < MAX_ARENA_ID:
+                        ids.add(arena_id)
                 except (TypeError, ValueError):
                     continue
         except Exception:
@@ -608,11 +644,10 @@ def scan_collection(
 ) -> Dict[int, int]:
     """Attach to MTGA and return the collection as ``{arena_id: quantity}``.
 
-    Single pass over memory: each readable region is read once, searched for
-    every anchor pattern, and — around any hit — has candidate blocks
-    extracted. The best block that validates wins. If no anchor hits (or none
-    validates), an anchorless full-region sweep with a stricter bar runs as
-    a fallback. Reports percentage progress so the UI can show real motion.
+    Score nearby candidates against tracker history first, then use the
+    existing strict full sweep if needed. Only if both fail, use catalogue
+    IDs (``known_ids`` when supplied by the parent) on that same sweep.
+    Multiple distinct catalogue matches raise IDReferenceError.
 
     ``token_ids`` (Arena's token GrpIds, ``token_arena_ids``) rule out the
     other card-keyed tables Arena keeps, which hold tokens.
@@ -620,9 +655,12 @@ def scan_collection(
     Raises ProcessNotFound when MTGA is not running, PermissionError when its
     memory can't be read, and CollectionNotFound when no valid block is found.
     """
-    known = collection_id_reference(conn) if known_ids is None else set(known_ids)
+    # The parent may supply catalogue IDs, never ownership evidence. Give
+    # both historical passes first choice, including the early return.
+    catalogue = collection_id_reference(conn) if known_ids is None else set(known_ids)
+    known = known_arena_ids(conn)
     anchors = derive_anchors(conn)
-    validate_id_reference(known, anchors)
+    validate_id_reference(known, anchors, catalogue)
     strict = not anchors
     progress("Attaching to MTG Arena…")
     mem = memory if memory is not None else open_process_memory()
@@ -694,6 +732,7 @@ def scan_collection(
     # anchor (e.g. no recorded decklists). Slow; the UI warns it can take a
     # while.
     blocks = []
+    sweep: List[List[Tuple[Dict[int, int], int, range]]] = []
     for index, (addr, size) in enumerate(regions):
         if index % 4 == 0:
             progress(f"Deep scan of Arena's memory… {int(100 * index / total)}%")
@@ -701,8 +740,13 @@ def scan_collection(
             data = mem.read_bytes(addr, size)
         except OSError:
             continue
-        blocks.extend(extract_blocks(data))
+        region = _blocks_with_positions(data)
+        if region:
+            sweep.append(region)
+            blocks.extend((block, dupes) for block, dupes, _ in region)
     result = score_and_validate(blocks, anchors, known, strict=True, token_ids=token_ids)
+    if result is None and catalogue:
+        result = _catalogue_fallback(sweep, catalogue, token_ids)
     if result is not None:
         progress(f"Mapping {len(result)} cards…")
         return result
@@ -1163,7 +1207,7 @@ def run_scan_cli(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(prog="mtga_tracker.collection_export")
     parser.add_argument("--scan-json", nargs=2, metavar=("DB", "OUT"), required=True)
     parser.add_argument("--card-db", default=None, metavar="ARENA_CARD_DB")
-    parser.add_argument("--id-reference", help="Parent-resolved ID reference JSON file")
+    parser.add_argument("--id-reference", help="Parent-resolved catalogue ID JSON file")
     args = parser.parse_args(list(argv) if argv is not None else None)
     db_path, out_path = args.scan_json
     token_ids = token_arena_ids(args.card_db)

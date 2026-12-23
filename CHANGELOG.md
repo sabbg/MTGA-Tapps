@@ -4,10 +4,9 @@
 
 ### Compatibility fixes
 
-- Use the local Arena printing-ID catalogue alongside history to validate
-  collections before the first recorded game, retaining token, quantity-distribution,
-  duplicate and upper-bound protections. Report unusable ID references before scanning.
-  Collection recognition remains heuristic and does not prove completeness.
+- Keep tracker history first when identifying a collection (#71). A separate
+  local catalogue fallback supports players with no recorded games. If it
+  finds multiple plausible collections, the export stops with an explanation.
 
 ### In-game overlay
 

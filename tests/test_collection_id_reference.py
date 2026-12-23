@@ -118,9 +118,10 @@ def test_existing_upper_bounds_remain(size, quantity, duplicates):
     assert ce.score_and_validate([(block, duplicates)], [], set(block), strict=True) is None
 
 
-def test_history_ids_supplement_catalogue_without_becoming_anchors(history, catalogue):
+def test_history_ids_stay_separate_from_catalogue_without_becoming_anchors(history, catalogue):
     history.execute("INSERT INTO cards VALUES (9000)")
-    assert 9000 in ce.collection_id_reference(history)
+    assert 9000 in ce.known_arena_ids(history)
+    assert 9000 not in ce.collection_id_reference(history)
     assert ce.derive_anchors(history) == []
 
 
@@ -170,7 +171,7 @@ def test_api_uses_same_resolved_reference(history, catalogue, monkeypatch, platf
     path = Path(history.execute("PRAGMA database_list").fetchone()[2])
     history.execute("INSERT INTO cards VALUES (9000)")
     history.commit()
-    expected = set(range(2000, 3000)) | {9000}
+    expected = set(range(2000, 3000))
 
     def scan(conn, *, progress, known_ids, token_ids):
         assert known_ids == expected
@@ -296,3 +297,178 @@ def test_catalogue_reference_preserves_new_quantity_distribution_guard(history, 
     collection = {i: 5 for i in range(2000, 2600)}
     with pytest.raises(ce.CollectionNotFound):
         ce.scan_collection(history, memory=Memory(collection.items()))
+
+
+def _table(start, size):
+    return {i: 1 + i % 4 for i in range(start, start + size)}
+
+
+def _tables(*tables):
+    pairs = []
+    for table in tables:
+        if pairs:
+            pairs.extend([(0, 0)] * (ce.MAX_GAP * 4))
+        pairs.extend(table.items())
+    return Memory(pairs)
+
+
+def _record_history(history, owned, deck_size=4):
+    history.executemany("INSERT INTO cards VALUES (?)", [(i,) for i in owned])
+    history.execute("INSERT INTO participants VALUES ('me', 'player')")
+    history.executemany(
+        "INSERT INTO game_deck_cards VALUES (?, 'game', 'me', 'Card', 'deck', ?)",
+        list(owned.items())[:deck_size],
+    )
+
+
+@pytest.fixture
+def two_tables(catalogue):
+    owned, other = _table(2000, 600), _table(3000, 800)
+    with sqlite3.connect(catalogue) as db:
+        db.executemany("INSERT INTO Cards VALUES (?, 7)", [(i,) for i in other])
+    db.close()
+    return owned, other
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_issue_71_history_wins_in_same_window(history, two_tables, reverse):
+    owned, other = two_tables
+    _record_history(history, owned)
+    assert len(ce.derive_anchors(history)) == 4
+    tables = (other, owned) if reverse else (owned, other)
+    assert ce.scan_collection(history, memory=_tables(*tables)) == owned
+
+
+def test_issue_71_history_without_deck_evidence(history, two_tables):
+    owned, other = two_tables
+    _record_history(history, owned, deck_size=0)
+    assert ce.scan_collection(history, memory=_tables(other, owned)) == owned
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_issue_71_catalogue_alone_cannot_choose_by_size(history, two_tables, reverse):
+    tables = two_tables[::-1] if reverse else two_tables
+    with pytest.raises(ce.IDReferenceError, match="collection_ambiguous"):
+        ce.scan_collection(history, memory=_tables(*tables))
+
+
+def test_independent_subset_is_ambiguous(history, catalogue):
+    # A physically separate table is not another view of the same bytes.
+    with pytest.raises(ce.IDReferenceError, match="collection_ambiguous"):
+        ce.scan_collection(history, memory=_tables(_table(2000, 1000), _table(2000, 500)))
+
+
+def test_repeated_views_and_identical_copies_are_one_result(history, catalogue):
+    table = _table(2000, 1000)
+    assert ce.scan_collection(history, memory=_tables(table, table)) == table
+
+
+def test_same_ids_different_counts_are_ambiguous(history, catalogue):
+    table = _table(2000, 600)
+    with pytest.raises(ce.IDReferenceError, match="collection_ambiguous"):
+        ce.scan_collection(history, memory=_tables(table, {**table, 2000: 4}))
+
+
+def test_no_mixed_reference_at_threshold(history, catalogue):
+    # 299 catalogue hits and one historical hit cannot jointly meet 60%.
+    history.execute("INSERT INTO cards VALUES (5000)")
+    table = {**_table(2000, 299), **_table(5000, 201)}
+    with pytest.raises(ce.CollectionNotFound):
+        ce.scan_collection(history, memory=_tables(table))
+
+
+def test_history_and_catalogue_must_independently_pass_preflight(history, monkeypatch):
+    history.execute("INSERT INTO cards VALUES (5000)")
+    monkeypatch.setattr(CardDatabase, "collection_arena_ids", lambda self: set(range(2000, 2299)))
+    monkeypatch.setattr("mtga_tracker.log_parser.MTGALogParser._find_log_path", lambda: None)
+    with pytest.raises(ce.IDReferenceError, match="id_reference_insufficient"):
+        ce.scan_collection(history)
+
+
+def test_single_strict_fallback_with_sparse_history(history, two_tables):
+    owned, other = two_tables
+    _record_history(history, dict(list(owned.items())[:1]), deck_size=1)
+    assert (
+        ce.scan_collection(history, memory=_tables(owned, dict(list(other.items())[:250]))) == owned
+    )
+
+
+def test_ambiguous_across_regions_even_with_early_size(history, two_tables):
+    first, second = _tables(_table(2000, 1000)).data, _tables(two_tables[1]).data
+
+    class Regions:
+        def readable_regions(self):
+            return [(0, len(first)), (1, len(second))]
+
+        def read_bytes(self, address, length):
+            return (first, second)[address]
+
+    # The lone anchor locates the first block but cannot validate it.
+    _record_history(history, {2000: 1}, deck_size=1)
+    with pytest.raises(ce.IDReferenceError, match="collection_ambiguous"):
+        ce.scan_collection(history, memory=Regions())
+
+
+def test_history_in_deep_pass_precedes_catalogue(history, two_tables):
+    owned, other = two_tables
+    _record_history(history, owned, deck_size=0)
+    history.execute("INSERT INTO game_deck_cards VALUES (3000, 'game', 'me', 'Card', 'deck', 1)")
+
+    class Regions:
+        data = [_tables(other).data, _tables(owned).data]
+
+        def readable_regions(self):
+            return [(i, len(data)) for i, data in enumerate(self.data)]
+
+        def read_bytes(self, address, length):
+            return self.data[address]
+
+    assert ce.scan_collection(history, memory=Regions()) == owned
+
+
+def test_ambiguous_api_result_never_cached(history, two_tables, monkeypatch):
+    path = Path(history.execute("PRAGMA database_list").fetchone()[2])
+    monkeypatch.setattr(api.sys, "platform", "win32")
+    monkeypatch.setattr(api, "_arena_card_db_path", lambda: None)
+    monkeypatch.setattr(ce, "open_process_memory", lambda: _tables(*two_tables))
+    monkeypatch.setattr(api, "_store_collection", lambda _: pytest.fail("Unexpected cache write"))
+    with pytest.raises(api._ExportError) as error:
+        api._run_export("offline", path, "json", refresh=True, progress=lambda _: None)
+    assert error.value.code == "collection_ambiguous"
+    assert "No collection was selected" in error.value.message
+
+
+def test_helper_reports_ambiguity_without_output(
+    history, two_tables, monkeypatch, tmp_path, capsys
+):
+    path = Path(history.execute("PRAGMA database_list").fetchone()[2])
+    reference = tmp_path / "ids.json"
+    reference.write_text(json.dumps(sorted(set().union(*two_tables))))
+    output = tmp_path / "out.json"
+    monkeypatch.setattr(ce, "open_process_memory", lambda: _tables(*two_tables))
+    args = ["--scan-json", str(path), str(output), "--id-reference", str(reference)]
+    assert ce.run_scan_cli(args) == 9
+    assert api._parse_helper_error(capsys.readouterr().err) == "collection_ambiguous"
+    assert not output.exists()
+
+
+def test_helper_keeps_local_history_first(history, two_tables, monkeypatch, tmp_path):
+    owned, other = two_tables
+    _record_history(history, owned)
+    history.commit()
+    path = Path(history.execute("PRAGMA database_list").fetchone()[2])
+    reference = tmp_path / "ids.json"
+    reference.write_text(json.dumps(sorted(set(owned) | set(other))))
+    output = tmp_path / "out.json"
+    monkeypatch.setattr(ce, "open_process_memory", lambda: _tables(other, owned))
+    args = ["--scan-json", str(path), str(output), "--id-reference", str(reference)]
+    assert ce.run_scan_cli(args) == 0
+    assert json.loads(output.read_text()) == {str(k): v for k, v in owned.items()}
+
+
+def test_large_catalogue_match_cannot_bypass_history(history, two_tables):
+    owned, _ = two_tables
+    _record_history(history, owned)
+    larger = _table(3000, 1200)
+    ids = set(owned) | set(larger)
+    assert ce.scan_collection(history, memory=_tables(larger, owned), known_ids=ids) == owned

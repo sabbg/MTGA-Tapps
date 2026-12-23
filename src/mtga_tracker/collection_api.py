@@ -374,6 +374,7 @@ def _no_collection_text(exc) -> str:
 _ERROR_TEXT = {
     "card_catalogue_missing": "Arena's local card catalogue was not found and tracker history has too few IDs to validate a collection. No memory scan was started.",
     "card_catalogue_unreadable": "Arena's local card catalogue could not be read and tracker history has too few IDs to validate a collection. No memory scan was started.",
+    "collection_ambiguous": "Multiple plausible collections found. The card catalogue cannot identify yours. No collection was selected.",
     "id_reference_insufficient": "Too few reference card IDs are available to validate a collection. No memory scan was started.",
     "arena_not_running": "MTG Arena isn't running — launch it and open the Decks tab, then try again.",
     "permission_denied": "The administrator prompt was cancelled — the scan can't run without it.",
